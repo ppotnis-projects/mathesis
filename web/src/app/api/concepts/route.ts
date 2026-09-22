@@ -75,6 +75,7 @@ export async function GET() {
       lessonId: lessons.id,
       lessonNumber: lessons.lessonNumber,
       lessonTitle: lessons.title,
+      gradeLevel: lessons.gradeLevel,
       n: sql<number>`count(distinct ${scrapedProblems.id})`,
     })
     .from(problemConcepts)
@@ -91,7 +92,13 @@ export async function GET() {
   const masteryById = new Map(mastery.map((r) => [r.conceptId, r]));
   const lessonsByConceptId = new Map<
     number,
-    { lessonId: number; lessonNumber: number; lessonTitle: string; sourceCount: number }[]
+    {
+      lessonId: number;
+      lessonNumber: number;
+      lessonTitle: string;
+      gradeLevel: number | null;
+      sourceCount: number;
+    }[]
   >();
   for (const r of conceptLessons) {
     const list = lessonsByConceptId.get(r.conceptId) ?? [];
@@ -99,6 +106,7 @@ export async function GET() {
       lessonId: r.lessonId,
       lessonNumber: r.lessonNumber,
       lessonTitle: r.lessonTitle,
+      gradeLevel: r.gradeLevel,
       sourceCount: Number(r.n),
     });
     lessonsByConceptId.set(r.conceptId, list);

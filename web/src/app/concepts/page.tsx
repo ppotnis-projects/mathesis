@@ -13,6 +13,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { ChevronDown, ChevronRight, Sparkles, BookOpen, FileText } from "lucide-react";
 import { generateConceptWorksheetAction } from "@/lib/actions/worksheets";
 
@@ -36,8 +37,19 @@ type ConceptLesson = {
   lessonId: number;
   lessonNumber: number;
   lessonTitle: string;
+  gradeLevel: number | null;
   sourceCount: number;
 };
+
+function gradeTabValue(grade: number | null): string {
+  return grade == null ? "ungraded" : `g${grade}`;
+}
+
+function gradeTabLabel(grade: number | null): string {
+  if (grade == null) return "Ungraded";
+  const suffix = grade === 1 ? "st" : grade === 2 ? "nd" : grade === 3 ? "rd" : "th";
+  return `${grade}${suffix} grade`;
+}
 
 type ConceptRow = {
   id: number;
@@ -274,13 +286,52 @@ function ConceptDrillButton({ row }: { row: ConceptRow }) {
   const [count, setCount] = useState(DEFAULT_COUNT);
   const [difficulty, setDifficulty] =
     useState<DrillDifficulty>(DEFAULT_DIFFICULTY);
-  // Default to the first lesson — API sorts by source count desc, so this
-  // is the lesson with the richest reference set. Parent can override.
-  const [lessonId, setLessonId] = useState<number | null>(
-    row.lessons[0]?.lessonId ?? null
-  );
+  // Default to the highest grade's top lesson (API sorts each grade by
+  // source count desc, so it's the richest reference set in the current
+  // cohort). Parent can override via the lesson buttons.
+  const [lessonId, setLessonId] = useState<number | null>(() => {
+    const byGrade = new Map<number | null, ConceptLesson[]>();
+    for (const l of row.lessons) {
+      const bucket = byGrade.get(l.gradeLevel);
+      if (bucket) bucket.push(l);
+      else byGrade.set(l.gradeLevel, [l]);
+    }
+    const topGrade = Array.from(byGrade.keys()).sort((a, b) => {
+      if (a == null) return 1;
+      if (b == null) return -1;
+      return b - a;
+    })[0];
+    if (topGrade === undefined) return row.lessons[0]?.lessonId ?? null;
+    return byGrade.get(topGrade)?.[0]?.lessonId ?? null;
+  });
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+
+  // Group the concept's lessons by grade so grade 4 archive lessons don't
+  // sit next to grade 5 current-cohort lessons. Highest grade wins the
+  // default tab (the current cohort).
+  const lessonsByGrade = new Map<number | null, ConceptLesson[]>();
+  for (const l of row.lessons) {
+    const bucket = lessonsByGrade.get(l.gradeLevel);
+    if (bucket) bucket.push(l);
+    else lessonsByGrade.set(l.gradeLevel, [l]);
+  }
+  const gradeKeys = Array.from(lessonsByGrade.keys()).sort((a, b) => {
+    if (a == null) return 1;
+    if (b == null) return -1;
+    return b - a;
+  });
+  const [gradeTab, setGradeTab] = useState<string>(() =>
+    gradeKeys.length ? gradeTabValue(gradeKeys[0]) : "g5"
+  );
+  // When the parent switches tabs, jump to the top lesson in that grade
+  // (the sort is desc(sourceCount), so it's the richest reference set).
+  function selectGradeTab(value: string) {
+    setGradeTab(value);
+    const g = gradeKeys.find((k) => gradeTabValue(k) === value);
+    const first = g !== undefined ? lessonsByGrade.get(g)?.[0] : undefined;
+    if (first) setLessonId(first.lessonId);
+  }
 
   const disabled = row.sourceProblemCount === 0;
   const title =
@@ -339,23 +390,52 @@ function ConceptDrillButton({ row }: { row: ConceptRow }) {
             <label className="text-xs uppercase tracking-wider text-muted-foreground">
               From which lesson?
             </label>
-            <div className="flex items-center gap-2 mt-2 flex-wrap">
-              {row.lessons.map((l) => (
-                <Button
-                  key={l.lessonId}
-                  type="button"
-                  size="sm"
-                  variant={lessonId === l.lessonId ? "default" : "outline"}
-                  onClick={() => setLessonId(l.lessonId)}
-                  disabled={pending}
-                >
-                  Lesson {l.lessonNumber}
-                  <span className="ml-1.5 text-[10px] opacity-70">
-                    {l.sourceCount}
-                  </span>
-                </Button>
-              ))}
-            </div>
+            {gradeKeys.length <= 1 ? (
+              <div className="flex items-center gap-2 mt-2 flex-wrap">
+                {row.lessons.map((l) => (
+                  <LessonPickerButton
+                    key={l.lessonId}
+                    lesson={l}
+                    selected={lessonId === l.lessonId}
+                    disabled={pending}
+                    onPick={setLessonId}
+                  />
+                ))}
+              </div>
+            ) : (
+              <Tabs
+                value={gradeTab}
+                onValueChange={selectGradeTab}
+                className="mt-2 min-w-0"
+              >
+                <TabsList>
+                  {gradeKeys.map((g) => (
+                    <TabsTrigger key={gradeTabValue(g)} value={gradeTabValue(g)}>
+                      {gradeTabLabel(g)} ({lessonsByGrade.get(g)!.length})
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                {gradeKeys.map((g) => (
+                  <TabsContent
+                    key={gradeTabValue(g)}
+                    value={gradeTabValue(g)}
+                    className="mt-3 min-w-0"
+                  >
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {lessonsByGrade.get(g)!.map((l) => (
+                        <LessonPickerButton
+                          key={l.lessonId}
+                          lesson={l}
+                          selected={lessonId === l.lessonId}
+                          disabled={pending}
+                          onPick={setLessonId}
+                        />
+                      ))}
+                    </div>
+                  </TabsContent>
+                ))}
+              </Tabs>
+            )}
           </div>
         )}
 
@@ -427,6 +507,31 @@ function ConceptDrillButton({ row }: { row: ConceptRow }) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function LessonPickerButton({
+  lesson,
+  selected,
+  disabled,
+  onPick,
+}: {
+  lesson: ConceptLesson;
+  selected: boolean;
+  disabled: boolean;
+  onPick: (lessonId: number) => void;
+}) {
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant={selected ? "default" : "outline"}
+      onClick={() => onPick(lesson.lessonId)}
+      disabled={disabled}
+    >
+      Lesson {lesson.lessonNumber}
+      <span className="ml-1.5 text-[10px] opacity-70">{lesson.sourceCount}</span>
+    </Button>
   );
 }
 
